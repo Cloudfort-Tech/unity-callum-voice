@@ -1,0 +1,37 @@
+fileFormatVersion: 2
+guid: 4c9e928a7d834a139a7322517e4626c9
+PluginImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  iconMap: {}
+  executionOrder: {}
+  defineConstraints: []
+  isPreloaded: 0
+  isOverridable: 0
+  isExplicitlyReferenced: 0
+  validateReferences: 1
+  platformData:
+  - first:
+      Any:
+    second:
+      enabled: 0
+      settings:
+        Exclude Editor: 1
+        Exclude iOS: 0
+  - first:
+      Editor: Editor
+    second:
+      enabled: 0
+      settings:
+        DefaultValueInitialized: true
+  - first:
+      iPhone: iOS
+    second:
+      enabled: 1
+      settings:
+        AddToEmbeddedBinaries: false
+        CompileFlags: -fobjc-arc -std=c++14
+        FrameworkDependencies: AudioToolbox;AVFoundation
+  userData:
+  assetBundleName:
+  assetBundleVariant:

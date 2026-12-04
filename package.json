@@ -1,19 +1,29 @@
 {
-  "name": "ir.cloudfort",
-  "displayName": "Callum",
+  "name": "ir.cloudfort.callum-voice",
   "version": "0.0.1",
-  "unity": "6000.5",
-  "unityRelease": "8f1",
-  "description": "Replace this with your own description of the package. \n\nFor best results, use this text to summarize: \n\u25aa What the package does \n\u25aa How it can benefit the user \n\nNote: Special formatting characters are supported, including line breaks ('\\n') and bullets ('\\u25AA').",
-  "dependencies": {
-    "com.unity.test-framework": "1.6.0"
-  },
+  "unity": "2021.3",
+  "displayName": "Callum Voice",
+  "description": "CloudFort voice chat SDK for Unity. Protocol v2: Opus frames (Concentus) with in-band FEC and DTX, a token-authenticated UDP data plane with WebSocket fallback, per-peer spatial audio, an adaptive noise gate ahead of the encoder, and a measured round-trip time. Room and peer ids are UTF-8 bytes, so non-ASCII (Persian) names match across every Callum SDK. Drive it from the inspector with CallemBehaviour, or from code with Cloudfort.Callum.CallumClient.",
+  "keywords": [
+    "voice",
+    "voice-chat",
+    "opus",
+    "udp",
+    "spatial-audio",
+    "echo-cancellation",
+    "cloudfort",
+    "callum"
+  ],
   "author": {
-    "name": "Milad Xandi",
-    "url": "http://miladzandi.ir",
-    "email": "miladxandi@protonmail.com"
+    "name": "Cloudfort",
+    "url": "https://cloudfort.ir/services/callum"
   },
+  "repository": {
+    "url": "https://github.com/Cloudfort-Tech/unity-callum-voice.git"
+  },
+  "documentationUrl": "https://cloudfort.ir/docs/unity",
   "changelogUrl": "https://cloudfort.ir/changelog",
-  "documentationUrl": "https://cloudfort.ir/",
-  "licensesUrl": "https://cloudfort.ir/licensing"
+  "licensesUrl": "https://cloudfort.ir/licensing",
+  "dependencies": {},
+  "samples": []
 }

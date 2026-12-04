@@ -6,6 +6,12 @@ Callum کتابخانه صوتی CloudFort است که در این پروژه ve
 بازیکنان همان اتاق صدای هم را با echo cancellation می‌شنوند — روی Editor،
 Android و iOS.
 
+صدا روی **پروتکل v2** حرکت می‌کند: فریم‌های Opus (Concentus)، یک data plane
+احراز‌شده روی UDP وقتی شبکه اجازه دهد، جای‌دهی مکانی (spatial) peerهای راه‌دور،
+noise gate قبل از انکودر، و RTT اندازه‌گیری‌شده. سروری که قدیمی‌تر از v2 باشد
+هم کار می‌کند: کلاینت روی همان WebSocket به framing PCM قدیمی برمی‌گردد و اتاق
+از کار نمی‌افتد.
+
 نسخه انگلیسی: `README.md` همین پوشه.
 
 ## فهرست
@@ -13,6 +19,7 @@ Android و iOS.
 - [ساختار](#ساختار)
 - [شروع سریع](#شروع-سریع)
 - [پیکربندی](#پیکربندی)
+- [سطح پروتکل v2](#سطح-پروتکل-v2)
 - [مسیر جریان صدا](#مسیر-جریان-صدا)
 - [معماری صوت موبایل](#معماری-صوت-موبایل)
 - [سیاست تأخیر و jitter](#سیاست-تأخیر-و-jitter)
@@ -27,24 +34,81 @@ Android و iOS.
 Assets/Callum/
 ├── Callum.Voice/                 # SDK فعلی صوت (namespace Callum.Voice)
 │   ├── VoiceClient.cs            # کلاینت WebSocket: اتاق، peerها، صف ارسال
-│   ├── VoiceConfig.cs            # سرور، کلید، sample rate، فلگ‌های AEC/NS/AGC
+│   ├── VoiceChannelV2.cs         # data plane نسخه 2: gate → Opus → UDP/WebSocket، spatial، RTT
+│   ├── VoiceConfig.cs            # سرور، کلید، sample rate، AEC/NS/AGC + کلید v2
 │   ├── VoiceClientState.cs       # enum وضعیت: Disconnected → … → InRoom
-│   ├── IAudioEngine.cs           # قرارداد engine که کلاینت با آن حرف می‌زند
+│   ├── IAudioEngine.cs           # قرارداد engine که کلاینت با آن حرف می‌زند (+ IPeerSpatialAudio)
 │   ├── UnityAudioEngine.cs       # engine پیش‌فرض: ring buffer هر peer، میکس، resample
-│   └── MobileVoiceBackend.cs     # پل audio native موبایل + MobileAudioPump
+│   ├── MobileVoiceBackend.cs     # پل audio native موبایل + MobileAudioPump
+│   ├── Wire/CallumPacket.cs      # framing 0CF مشترک با relay گو و بقیه SDKها
+│   ├── Wire/JsonFlat.cs          # خواننده/نویسنده JSON کم‌هزینه (بدون System.Text.Json، Unity-safe)
+│   ├── Codec/OpusAudioCodec.cs   # خط لوله انکود/دیکد Concentus + FEC درون‌باند
+│   ├── Audio/NoiseGate.cs        # gate تطبیقی + میدان spatial (falloff، pan برابر-توان)
+│   └── Transport/UdpDataChannel.cs # plane داده UDP با توکن، keepalive و RTT
 ├── CallemBehaviour.cs            # پاکت MonoBehaviour با UnityEvents (راه آسان)
 ├── Callem*.cs, WsTransport.cs, UdpTransport.cs, CallemAudioHelper.cs
 │                                 # لایه realtime قدیمی Callem (نت‌کد قبلی؛ فقط برای
 │                                 # مرجع مانده — کار جدید از Callum.Voice است)
 ├── Plugins/
+│   ├── Concentus/Concentus.dll   # Opus کاملاً managed (نسخه/منبع در README خودش)
 │   ├── Android/CallumVoice.androidlib/   # MobileVoiceAudio.java (با Gradle یونیتی کامپایل می‌شود)
 │   └── iOS/CallumVoice.mm, CallumVoiceRing.h   # بک‌اند VoiceProcessingIO
 ├── Editor/CallumVoiceIosBuild.cs # post-process: درج مجوز میکروفون در Info.plist
-├── Examples/                     # CallemExample، GameController، VoiceChatUI
-└── TestMinimal*.cs، TestRef.cs   # فایل‌های دست‌یک توسعه (در مسیر gameplay نیستند)
+├── Cloudfort/CallumClient.cs     # نمای `using Cloudfort.Callum;` که در مستندات آمده
+├── package.json                  # مانیفست UPM (نام `ir.cloudfort.callum-voice`)
+├── Examples/CallemExample.cs     # demo‌ای که scene نمونه واقعاً استفاده می‌کند
+├── Examples~/GameController.cs, VoiceChatUI.cs
+│                                 # دمو‌های TextMeshPro؛ `~` آن‌ها را از
+│                                 # اسمبلی کامپایل‌شده بیرون می‌گیرد تا TMP
+│                                 # اختیاری بماند
+└── TestMinimal*.cs، TestRef.cs   # فایل‌های دست‌یک توسعه (stub خالی)
 ```
 
 asmdef ندارد؛ همه‌چیز در `Assembly-CSharp` کامپایل می‌شود.
+
+## نصب
+
+دو مسیر منتشرشده، هر دو از همین پوشه:
+
+- **`.unitypackage`** — وارد کردن به `Assets/`. محتوای پکیج همین پوشه است، پس
+  خروجی گرفتن از آن کل کار است.
+- **UPM، «Add package from git URL»** — یونیتی ریپوی git را با
+  `package.json` در **ریشهٔ ریپو** تشخیص می‌دهد، پس ریپوی منتشرشده
+  (`Cloudfort-Tech/unity-callum-voice`) باید *همین پوشه را به‌عنوان ریشهٔ خود*
+  داشته باشد: `package.json`، `Callum.Voice/`، `Cloudfort/`، `Plugins/`،
+  `Editor/` در سطح بالا. `package.json` دقیقاً برای همین اینجا commit شده و
+  داخل `Assets/` بی‌اثر است.
+
+`package.json` مقدار `"unity": "2021.3"` را اعلام می‌کند. این کفِ نسخه از خواندن
+static کد به‌دست آمده، نه از نصب تست‌شده («تخمین»): کدک سیم از `Span<T>` و
+`System.Buffers.Binary.BinaryPrimitives` استفاده می‌کند، پس **API Compatibility
+Level پروژه باید .NET Standard 2.1** باشد (پیش‌فرض یونیتی ۲۰۲۱.۲ به بعد) و روی
+پروفایل قدیمی .NET Standard 2.0 resolve نمی‌شود. آنچه اینجا است، عملاً با
+یونیتی **6000.5.8f1** (نسخهٔ ادیتور KasoSher) ساخته و اجرا شده؛ مسیر
+Android/iOS به build واقعی روی دستگاه نیاز دارد.
+
+**هیچ چیزی در پکیج به بازی وابسته نیست.** قبلاً وابسته بود:
+`CallemBehaviour` مستقیم `Cloudfort.Platform.SecureStore` را می‌خواند — نوعی که
+در `Assets/Top` خود بازی است — و دو اسکریپت demo هم TMP import می‌کردند. حالا
+هیچ‌کدام نیست: `CallemBehaviour.CredentialSource` یک هوک است که خود پروژه آن را
+ست می‌کند (در KasoSher از `Assets/Scripts/PlatformCredentials.cs`، قبل از بارگذاری
+صحنه) و UI دموی TMP به `Examples~/` رفته. پکیج را در هر پروژه‌ای نصب کنید،
+تنها کامپایل می‌شود؛ نام‌های کلیدهایی که دنبالشان می‌گردد `callum.host` و
+`callum.api_key` است.
+
+### پلتفرم‌های پشتیبانی‌شده
+
+استندالون (ویندوز/macOS/لینوکس)، اندروید و iOS — هر با Mono و هر با IL2CPP:
+`UnityAudioEngine` با `Microphone.Start` ضبط می‌کند و در `OnAudioFilterRead` میکس
+می‌کند، و planes UDP پروتکل v2 هم روی این پلتفرم‌ها کار می‌کند.
+
+**WebGL پشتیبانی نمی‌شود.** در پلیر مرورگر هیچ `System.Net` socket ای نیست (پس
+`ClientWebSocket` استثنا می‌دهد)، thread برای capture وجود ندارد، و
+`Microphone` عملاً بی‌عمل است؛ صدا در WebGL به یک پل jslib روی WebAudio/WebSocket
+نیاز دارد که این پکیج آن را ندارد. `CallumClient.IsSupportedPlatform` قبل از
+تلاش informing می‌کند، سازنده با همان دلیل `PlatformNotSupportedException`
+می‌دهد، و `CallemBehaviour.Connect()` به‌جای شکست مبهم وسط سشن، یک خطای صریح
+لاگ می‌کند.
 
 ## شروع سریع
 
@@ -76,32 +140,95 @@ asmdef ندارد؛ همه‌چیز در `Assembly-CSharp` کامپایل می�
 | `SampleRate` | 48000 | نرخ capture، wire و playback |
 | `AutoReconnect` / `MaxReconnectAttempts` / `ReconnectDelay` | true / 5 / 2s | |
 | `EchoCancellation`, `NoiseSuppression`, `AutoGainControl` | true | روی موبایل AEC اجباری است؛ AGC native غیرفعال است |
+| `UseProtocolV2` | true | false = فقط framing PCM/WebSocket قدیمی |
+| `UseOpus` | true | فشرده‌سازی خاموش ⇒ PCM Int16 داخل همان framing v2 |
+| `OpusFrameMilliseconds` | 20 | 2.5/5/10/20/40/60؛ به relay هم اعلام می‌شود تا اتاق pin کند |
+| `OpusBitrate` / `OpusComplexity` | 24000 / 10 | اندازه‌گیری‌شده ≈28kbps روی سیم در برابر 768kbps برای PCM |
+| `EnableOpusFec` / `ExpectedPacketLossPercent` | true / 15 | افزونگی درون‌باند تا یک datagram گم‌شده قابل بازیابی باشد |
+| `EnableOpusDtx` | true | سکوت به تقریب صفر فشرده می‌شود (gate قبل از آن اجرا می‌شود) |
+| `EnableNoiseGate` / `NoiseGateThreshold` / `NoiseGateHangover` | true / 0.012 / 220ms | threshold صفر = کف نویز تطبیقی |
+| `EnableSpatialAudio` / `SpatialMinDistance` / `SpatialMaxDistance` | true / 1m / 60m | gain هر peer از موقعیت‌ها، نه 3D sound یونیتی |
+| `UdpHandshakeTimeoutSeconds` | 5 | بعد از آن کلاینت بدون خطا روی WebSocket می‌ماند |
 
-`CallemBehaviour` همین گزینه‌ها را در Inspector دارد بعلاوه
-`peerTimeoutSeconds` (پیش‌فرض ۵ — peerهای بی‌اثر حذف می‌شوند) و بازیابی
-credential از `Cloudfort.Platform.SecureStore` تا کلید dev hard-code نشود.
+## سطح پروتکل v2
+
+`VoiceClient` همان چیزی را که مذاکره واقعاً تعیین کرده بیرون می‌دهد، پس UI و
+تلمتری هیچ‌وقت حدس نمی‌زنند:
+
+| عضو | معنا |
+| --- | --- |
+| `Transport` | وقتی data plane احراز‌شده bound شود `"udp"`، وگرنه `"websocket"` |
+| `AudioCodec` | `"opus"` یا `"pcm16"` — همان codec که اتاق pin کرده |
+| `Latency` | RTT اندازه‌گیری‌شده روی هر plane که صدا را حمل می‌کند |
+| `IsUsingUdp` | همان `Transport == "udp"` |
+| `MicrophoneLevel` | آخرین RMS ضبط‌شده (۰–۱) آن‌طور که noise gate دیده |
+| `SetLocalPositionAsync(x, y, z, gain)` | موقعیت شنونده را منتشر می‌کند؛ peerهای راه‌دور مقابل آن میکس می‌شوند |
+| `MeasureLatencyAsync()` | `Latency` را تازه می‌کند (keepalive UDP هم آن را تغذیه می‌کند) |
+| `SetNoiseGateEnabled(bool)` | معادل mute برای انکودر، بدون دست‌زدن به دستگاه |
+| `TransportDegraded` | relay نسخه 2 را رد کرده یا UDP bound نشده — صدا روی WebSocket ادامه می‌یابد |
+| `PeerMoved` | یک peer راه‌دور موقعیت جدید گزارش کرده |
+
+`UnityAudioEngine` اینترنس `IPeerSpatialAudio` را پیاده می‌کند: استریم mono هر
+peer را با gainهایی که میدان spatial حساب کرده در تصویر stereo جای می‌دهد. در
+session صوتی native موبایل engine جواب `false` می‌دهد و کلاینت همان gainها را
+نرم‌افزاری اعمال می‌کند، چون خروجی را پلتفرم میکس می‌کند.
+
+`CallemBehaviour` همین گزینه‌ها را در Inspector دارد (پروتکل v2، اندازه/بیت‌ریت/
+پیچیدگی فریم Opus، FEC با packet loss مورد انتظار، DTX، noise gate، میدان
+spatial و فاصله‌هایش، timeout دست‌دهی UDP و `receiveBufferMilliseconds`) بعلاوه
+`peerTimeoutSeconds` (پیش‌فرض ۵ — peerهای بی‌اثر حذف می‌شوند)، بازیابی
+credential از طریق هوکِ استاتیک `CallemBehaviour.CredentialSource` تا کلید dev
+hard-code نشود، و
+**Room Id** که موقع connect و بعد از reconnect واقعاً join می‌شود.
+readoutهای همان جدول بالا (`Transport`, `AudioCodec`, `LatencyMilliseconds`,
+`MicrophoneLevel`, `IsUsingUdp`) و eventها (`OnTransportDegraded`,
+`OnPeerMoved`) هم اینجا هستند، بعلاوه `SetLocalPosition`, `MeasureLatency`,
+`SetNoiseGateEnabled` که در کد بازی async نمی‌خواهند.
 
 ## مسیر جریان صدا
 
 ```
-capture ──► فریم PCM16 ──► WebSocket binary ──► fan-out سرور در اتاق
+capture ──► noise gate ──► Opus 20ms ──► UDP datagram ──► fan-out سرور در اتاق
+                                        │ (با توکن احراز می‌شود)
+                                        └► WebSocket binary frame، همان framing
+                                            0CF، وقتی UDP در دسترس نیست
                                                         │
-peer ring buffer (jitter) ◄── receive ◄─────────────────┘
+peer ring buffer (jitter) ◄── decode ◄──────────────────┘
         │
-   mix + resample ──► دستگاه پخش
+   gain spatial + میکس + resample ──► دستگاه پخش
 ```
 
+- **فرمت سیم:** `[0xCF][ver 2][type][roomLen][room][peerLen][peer][payload]`،
+  payload صدا `[4B seq][opus|pcm]` — `Wire/CallumPacket.cs`. همین framing روی
+  هر دو حامل است که peer UDP و peer WebSocket می‌توانند با هم حرف بزنند.
+- **اندازهٔ قاب:** هدر حداکثر ۵۱۵ بایت و payload حداکثر `CallumProtocol.MaxPayloadBytes`
+  (۸۱۹۲ بایت)، پس یک قاب تا ۸۷۰۷ بایت. این سقف بر اساس کدک **fallback** انتخاب شده نه
+  کدک ترجیحی: بستهٔ Opus از ۱۲۷۵ بایت بیشتر نمی‌شود، ولی قاب ۶۰ms PCM در همان framing
+  یعنی ۵۷۶۴ بایت. payload بیش‌ازحد رد می‌شود و هرگز بریده نمی‌شود — نیم‌قاب PCM نویز است.
+- **مذاکره:** URL دست‌دهی و `hello` اعلام می‌کنند
+  `proto=2&codec=&frame_ms=&spatial=`؛ relay codec اتاق را pin می‌کند (اولین
+  ورودی تصمیم می‌گیرد) و با `hello_ack` بعلاوه `udp_token` جواب می‌دهد. در صورت
+  ردشدن، `TransportDegraded` بالا می‌آید و کلاینت v1 صحبت می‌کند.
+- **تمدید token سمت سرور است:** token یک ساعت عمر دارد و relay در نیمهٔ عمر یک
+  `udp_token` تازه push می‌کند، پس تماس طولانی نمی‌میرد و کلاینت لازم نیست
+  `udp_token_refresh` بفرستد. `VoiceChannelV2` فقط وقتی UDP را bind می‌کند که سوکت باز
+  نباشد، بنابراین پیام تمدید صدای زنده را قطع نمی‌کند؛ endpoint هم تنها در صورتی عوض
+  می‌شود که relay هاست تازه‌ای advertise کند.
 - **Capture:** روی دسکتاپ هر tick 20ms PCM؛ روی موبایل صف capture native یک‌بار
   در هر فریم رندر تخلیه می‌شود (سقف drain 100ms).
-- **مسیر ارسال:** فریم‌های ضبط‌شده وارد یک صف FIFO کران‌دار
+- **مسیر ارسال:** فریم‌های gate‌شده و انکودشده وارد یک صف FIFO کران‌دار
   (`PendingAudio`، ۴ فریم ≈ 80ms) می‌شوند که یک حلقه فرستنده برای هر session
   تخلیه‌شان می‌کند. socket گیرکرده صدا را **تأخیر** می‌دهد نه **حذف**؛ بعد از
   سقف صف، *قدیمی‌ترین* فریم حذف می‌شود تا صحبت زنده پیوسته بماند. `StopMic` و
-  بستن session صف را خالی می‌کنند تا صدای بعد از mute هرگز دیررس نرسد.
-- **مسیر دریافت:** هر peer ring buffer خودش را دارد (`UnityAudioEngine`)؛
-  پخش بعد از prebuffer لرزش (~`receiveBufferMilliseconds`، پیش‌فرض 80ms)
-  شروع می‌شود و یک قطعی کوتاه با آستانه‌ی نصف همان prebuffer از سرگرفته
-  می‌شود، نه از صفر.
+  بستن session صف را خالی می‌کنند تا صدای بعد از mute هرگز دیررس نرسد. صدای
+  مقصد UDP این صف را رد می‌کند — datagramها ذاتاً بی‌ترتیب‌اند.
+- **مسیر دریافت:** هر peer انکودر و ring buffer خودش را دارد
+  (`UnityAudioEngine`)؛ شماره ترتیب packetها را مرتب و گم‌شدن را می‌شمارد تا
+  PLC/FEC یک شک واقعی برای کار داشتن باشند. پخش بعد از prebuffer لرزش
+  (~`receiveBufferMilliseconds`، پیش‌فرض 80ms) شروع می‌شود و یک قطعی کوتاه با
+  آستانه‌ی نصف همان prebuffer از سرگرفته می‌شود، نه از صفر.
+- **Spatial:** peerها فریم موقعیت `0x03` می‌فرستند؛ میدان محلی فاصله را به
+  افت‌صدا و azimuth را به pan stereo برابر-توان تبدیل می‌کند.
 - **تشخیص صحبت:** بررسی RMS برای هر peer رویداد `PeerSpeaking`/`PeerStopped`
   می‌زند — برای نشانگر آواتار.
 
@@ -136,6 +263,12 @@ stack ارتباطی پلتفرم حرف می‌زند تا AEC سخت‌افز�
   peer 300ms.
 - drain capture native حداکثر 100ms در هر `Update` (تا stall بلند، مسیر
   انکودر را سیل نکند).
+- Opus با فریم 20ms به‌همراه FEC درون‌باند، پس یک datagram گم‌شده از فریم بعدی
+  بازیابی می‌شود و به سوراخ صوتی تبدیل نمی‌شود؛ DTX سکوت را از سیم بیرون
+  نگه می‌دارد.
+- `Latency` یک round-trip اندازه‌گیری‌شده است، نه تخمین: RTT keepalive روی
+  plane داده UDP، و RTT `ping`/`pong` روی connection کنترل. قبل از نمایش عدد به
+  بازیکن با `MeasureLatencyAsync()` تازه‌اش کنید.
 
 ## دسترسی‌ها و تنظیم build
 
@@ -162,7 +295,7 @@ stack ارتباطی پلتفرم حرف می‌زند تا AEC سخت‌افز�
 
 | علامت | کجا را ببینید |
 | --- | --- |
-| صدای راه‌دور تکه‌تکه/پرپر | تیک `logDiagnostics` را روی `UnityAudioEngine` روشن کنید؛ شمارنده‌ها را ببینید — حذف در فرستنده (سرریز `PendingAudio`)، underrun گیرنده، عمق صف |
+| صدای راه‌دور تکه‌تکه/پرپر | تیک **Log Audio Diagnostics** را روی `CallemBehaviour` روشن کنید (یا `SetDiagnosticsEnabled(true)` روی `UnityAudioEngine`)؛ شمارنده‌ها را ببینید — حذف در فرستنده (سرریز `PendingAudio`)، underrun گیرنده، عمق صف |
 | خطای "Must be in a room" بلافاصله بعد از join | `JoinRoom` async است؛ قبل از تنظیم mic/speaker صبر `IsInRoom`/`RoomJoined` (ویس‌چت‌منیجر تا ۵s poll می‌کند) |
 | بعد از بک‌گراند شدن، میکروفون کار نمی‌کند | لاگ watchdog گیرکردن جاوا (`AudioTrack stalled…`) را چک و reconnect کنید |
 | اکو روی بلندگو | AEC فقط روی `VOICE_COMMUNICATION`/`USAGE_VOICE_COMMUNICATION` کار می‌کند؛ از صحت `SetSpeakerphoneOn(true)` مطمئن شوید |
@@ -172,6 +305,30 @@ stack ارتباطی پلتفرم حرف می‌زند تا AEC سخت‌افز�
 
 ## تغییرات اخیر
 
+- **۲۰۲۶-۱۲-۰۴ — پکیج حالا مستقل نصب می‌شود.** دو وابستگی پنهان به همین بازی
+  حذف شد: `CallemBehaviour` مستقیم `Cloudfort.Platform.SecureStore` (نوعی در
+  `Assets/Top`، نه داخل پکیج) را برای credential صدا می‌زد — که به هوک
+  `CallemBehaviour.CredentialSource` تبدیل شد و سمت بازی در
+  `Assets/Scripts/PlatformCredentials.cs` وصل می‌شود — و اسکریپت‌های demo با
+  TextMeshPro به `Examples~/` منتقل شدند تا پروژه‌ای که TMP ندارد هم بدون خطا
+  کامپایل شود. بعلاوه `Cloudfort/CallumClient.cs` (همان اسنیپت
+  `using Cloudfort.Callum;` سایت)، `package.json` برای نصب با git URL، و
+  هم‌سازی `callem/Assets/Callum` که چند ماه عقب بود — از جمله
+  `MobileVoiceAudio.java` که نسخهٔ synced شدهٔ C# متد
+  `getPlaybackHeadroomSamples` آن را صدا می‌زند.
+- **۲۰۲۶-۱۲-۰۴ — پروتکل v2** (زیرساخت همان وعده‌های Opus/UDP/spatial)، port
+  شده از SDK مرجع و merge شده روی اصلاحات موبایل:
+  - `Wire/CallumPacket.cs` (framing مشترک 0CF با relay گو و بقیه SDKها)،
+    `Codec/OpusAudioCodec.cs` (Concentus با FEC و DTX درون‌باند)،
+    `Audio/NoiseGate.cs` (gate + میدان spatial)،
+    `Transport/UdpDataChannel.cs` (UDP با توکن احراز و RTT keepalive) و
+    `VoiceChannelV2.cs` که همه را به هم وصل می‌کند.
+  - `VoiceConfig` کلیدهای v2 را گرفت (پیش‌فرض روی مسیر v2)؛ `UnityAudioEngine`
+    اینترنس `IPeerSpatialAudio` را پیاده می‌کند؛ `VoiceClient` عضوهای
+    `Transport` / `AudioCodec` / `Latency` / `MicrophoneLevel` را بیرون می‌دهد و
+    به‌جای قطع تماس، `TransportDegraded` را بالا می‌برد.
+  - relay قدیمی‌تر از v2، یا شبکه‌ای که UDP در آن bound نمی‌شود، از کار نمی‌افتد:
+    کلاینت framing PCM قدیمی را نگه می‌دارد و همان صف ارسال کران‌دار کار می‌کند.
 - **۲۰۲۶-۱۲-۰۳ — فیکس پرپر صدا روی موبایل، بخش دوم** (ریشه‌ها با مقایسه با
   engine مرجع MAUI پیدا شد):
   - فرستنده: سیاست «اگر ارسالی در جریان است فریم را دور بریز» با صف FIFO
