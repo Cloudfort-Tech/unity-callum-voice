@@ -80,6 +80,15 @@ namespace Callum
         [Tooltip("Negotiate protocol v2 (Opus over an authenticated UDP plane, WebSocket fallback). Off = legacy PCM framing only")]
         [SerializeField] private bool useProtocolV2 = true;
 
+        [Tooltip("Which carrier the audio rides: Auto = UDP when the relay offers a token, silent WebSocket fallback. WebSocket = never open a UDP socket (same v2 framing over TCP). Udp = UDP required: audio is not carried over the control connection and a missing plane raises OnTransportDegraded instead of going quiet")]
+        [SerializeField] private TransportMode transportMode = TransportMode.Auto;
+
+        [Tooltip("Pin the UDP host instead of the advertised one — use the raw public IP (e.g. 194.62.43.188) when the control plane sits behind a domain/reverse proxy. Empty = advertised value")]
+        [SerializeField] private string udpHostOverride = "";
+
+        [Tooltip("Pin the UDP port instead of the advertised one. 0 = advertised value")]
+        [SerializeField] private int udpPortOverride = 0;
+
         [Tooltip("Encode with Opus instead of raw Int16 PCM")]
         [SerializeField] private bool useOpus = true;
 
@@ -159,7 +168,7 @@ namespace Callum
         public CallemAudioEvent OnAudioReceived;
         public CallemErrorEvent OnError;
         public CallemStateEvent OnStateChanged;
-        [Tooltip("Raised when the relay refuses v2 or UDP never binds — audio keeps flowing over WebSocket")]
+        [Tooltip("Raised when the relay refuses v2 or UDP never binds. On Auto/WebSocket audio keeps flowing over WebSocket; on Udp nothing is sent and FramesRefused counts what was withheld")]
         public CallemErrorEvent OnTransportDegraded;
         [Tooltip("Raised when a remote peer reports a new position")]
         public CallemPeerMoveEvent OnPeerMoved;
@@ -238,6 +247,16 @@ namespace Callum
         /// <summary>Whether voice currently rides the UDP data plane.</summary>
         public bool IsUsingUdp => _client != null && _client.IsUsingUdp;
 
+        /// <summary>The transport mode in force: the Inspector dropdown, or the last <see cref="SetTransportMode"/> call.</summary>
+        public TransportMode ActiveTransportMode => _client != null ? _client.Config.TransportMode : transportMode;
+
+        /// <summary>
+        /// Audio frames refused because <see cref="TransportMode.Udp"/> was required while no
+        /// UDP plane was up. Non-zero means the transport, not the microphone, is why the room
+        /// hears nothing; <see cref="OnTransportDegraded"/> carries the reason.
+        /// </summary>
+        public long FramesRefused => _client != null ? _client.FramesRefused : 0L;
+
         /// <summary>"opus" or "pcm16" — the codec the room actually pinned.</summary>
         public string AudioCodec => _client != null ? _client.AudioCodec : "pcm16";
 
@@ -283,6 +302,9 @@ namespace Callum
                 NoiseSuppression = noiseSuppression,
                 AutoGainControl = autoGainControl,
                 UseProtocolV2 = useProtocolV2,
+                TransportMode = transportMode,
+                UdpHostOverride = string.IsNullOrEmpty(udpHostOverride) ? "" : udpHostOverride.Trim(),
+                UdpPortOverride = udpPortOverride > 0 ? udpPortOverride : 0,
                 UseOpus = useOpus,
                 OpusFrameMilliseconds = opusFrameMilliseconds,
                 OpusBitrate = opusBitrate,
@@ -587,6 +609,35 @@ namespace Callum
         public void SetNoiseGateEnabled(bool enabled)
         {
             if (_client != null) _client.SetNoiseGateEnabled(enabled);
+        }
+
+        /// <summary>
+        /// Flip the audio data plane between UDP and WebSocket/TCP from a script — the same
+        /// enum the Inspector's <b>Transport Mode</b> dropdown shows. It writes the live
+        /// configuration, so the change takes hold on the next join (and on the relay's next
+        /// token renewal) and never tears a running session down by itself: the plane already
+        /// carrying audio keeps carrying it until the channel is rebuilt.
+        /// </summary>
+        /// <param name="mode">
+        /// <c>Auto</c> — UDP when the relay offers a token, silent WebSocket fallback;
+        /// <c>WebSocket</c> — never open a UDP socket; <c>Udp</c> — UDP required, no audio over
+        /// the control connection, and a missing plane raises <see cref="OnTransportDegraded"/>.
+        /// </param>
+        /// <param name="newUdpHostOverride">
+        /// Pin the UDP host (the raw public IP, when the control plane is proxied). Null or
+        /// empty = the host the relay advertises.
+        /// </param>
+        /// <param name="newUdpPortOverride">Pin the UDP port; 0 = the advertised port.</param>
+        public void SetTransportMode(TransportMode mode, string newUdpHostOverride = null, int newUdpPortOverride = 0)
+        {
+            transportMode = mode;
+            udpHostOverride = newUdpHostOverride ?? "";
+            udpPortOverride = newUdpPortOverride > 0 ? newUdpPortOverride : 0;
+
+            if (_client == null) return;
+            _client.Config.TransportMode = mode;
+            _client.Config.UdpHostOverride = string.IsNullOrEmpty(udpHostOverride) ? "" : udpHostOverride.Trim();
+            _client.Config.UdpPortOverride = udpPortOverride;
         }
 
         /// <summary>Set the peer ID at runtime.</summary>

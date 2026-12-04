@@ -12,6 +12,10 @@ noise gate قبل از انکودر، و RTT اندازه‌گیری‌شده. �
 هم کار می‌کند: کلاینت روی همان WebSocket به framing PCM قدیمی برمی‌گردد و اتاق
 از کار نمی‌افتد.
 
+اینکه صدا روی کدام سوکت برود یک سوئیچ است، نه حدس: `TransportMode` بین UDP و
+WebSocket/TCP انتخاب می‌کند — با یک مقدار در config، با سازنده `CallumClient`، یا با
+dropdown در Inspector یونیتی؛ بخش [انتخاب UDP یا WebSocket](#انتخاب-udp-یا-websocket).
+
 نسخه انگلیسی: `README.md` همین پوشه.
 
 ## فهرست
@@ -19,6 +23,7 @@ noise gate قبل از انکودر، و RTT اندازه‌گیری‌شده. �
 - [ساختار](#ساختار)
 - [شروع سریع](#شروع-سریع)
 - [پیکربندی](#پیکربندی)
+- [انتخاب UDP یا WebSocket](#انتخاب-udp-یا-websocket)
 - [سطح پروتکل v2](#سطح-پروتکل-v2)
 - [مسیر جریان صدا](#مسیر-جریان-صدا)
 - [معماری صوت موبایل](#معماری-صوت-موبایل)
@@ -36,6 +41,7 @@ Assets/Callum/
 │   ├── VoiceClient.cs            # کلاینت WebSocket: اتاق، peerها، صف ارسال
 │   ├── VoiceChannelV2.cs         # data plane نسخه 2: gate → Opus → UDP/WebSocket، spatial، RTT
 │   ├── VoiceConfig.cs            # سرور، کلید، sample rate، AEC/NS/AGC + کلید v2
+│   ├── TransportMode.cs          # سوئیچ حمل‌ونقل UDP ⇄ WebSocket/TCP (Auto / WebSocket / Udp)
 │   ├── VoiceClientState.cs       # enum وضعیت: Disconnected → … → InRoom
 │   ├── IAudioEngine.cs           # قرارداد engine که کلاینت با آن حرف می‌زند (+ IPeerSpatialAudio)
 │   ├── UnityAudioEngine.cs       # engine پیش‌فرض: ring buffer هر peer، میکس، resample
@@ -149,6 +155,58 @@ Android/iOS به build واقعی روی دستگاه نیاز دارد.
 | `EnableNoiseGate` / `NoiseGateThreshold` / `NoiseGateHangover` | true / 0.012 / 220ms | threshold صفر = کف نویز تطبیقی |
 | `EnableSpatialAudio` / `SpatialMinDistance` / `SpatialMaxDistance` | true / 1m / 60m | gain هر peer از موقعیت‌ها، نه 3D sound یونیتی |
 | `UdpHandshakeTimeoutSeconds` | 5 | بعد از آن کلاینت بدون خطا روی WebSocket می‌ماند |
+| `TransportMode` | `Auto` | سوئیچ UDP/TCP: `Auto` / `WebSocket` / `Udp` — بخش [انتخاب UDP یا WebSocket](#انتخاب-udp-یا-websocket) |
+| `UdpHostOverride` | `""` | میزبان UDP را به‌جای مقدار اعلامی relay پین می‌کند (مثلاً `194.62.43.188`)؛ خالی = مقدار relay |
+| `UdpPortOverride` | 0 | پورت UDP را پین می‌کند؛ 0 = پورت اعلامی relay |
+
+## انتخاب UDP یا WebSocket
+
+`TransportMode` (فایل `Callum.Voice/TransportMode.cs`) تنها کلیدی است که تعیین می‌کند
+صدا روی کدام سوکت برود. عوض‌کردنش چیزی را روی سیم تغییر نمی‌دهد: framing نسخه 2 با
+پیشوند `0CF` روی هر دو حامل بایت‌به‌بایت یکسان است، و همین اجازه می‌دهد یک peer روی
+UDP و یک peer روی WebSocket در همان اتاق با هم حرف بزنند.
+
+| حالت | رفتار | کِی استفاده کنیم |
+| --- | --- | --- |
+| `Auto` | رفتار امروز. به‌محض اینکه relay یک `udp_token` بدهد سوکت UDP bound می‌شود؛ اگر توکن نرسد یا دست‌دهی کامل نشود، صدا **بی‌صدا** روی همان WebSocket می‌ماند. | پیش‌فرض. وقتی می‌خواهید صدا روی هر شبکه‌ای کار کند و `Transport` بگوید کدام plane برنده شده است. |
+| `WebSocket` | هرگز سوکت UDP باز نمی‌کند، حتی وقتی توکن صادر می‌شود: توکن نگه داشته می‌شود (تازه‌سازی‌ها برای relay ارزان می‌ماند) و نادیده گرفته می‌شود. صدا، موقعیت‌ها و RTT با ping/pong همه روی connection کنترل، با همان framing نسخه 2 می‌روند. | شبکه‌هایی که UDP را می‌بندند یا محدود می‌کنند، عبور از proxy، یا یک پورت برای همه‌چیز. هزینه‌اش head-of-line blocking در TCP است. |
+| `Udp` | data plane روی UDP **الزامی** است. فریم صوتی روی connection کنترل حمل نمی‌شود: تا وقتی UDP بالا نیاید هیچ ارسالی نیست، `FramesRefused` فریم‌های نگه‌داشته را می‌شمارد، و رویداد degrade یک‌بار با دلیلی که نام حالت را می‌گوید fire می‌شود. | وقتی بازگشت بی‌صدای TCP بدتر از یک شکست آشکار است — تماسی که نباید degrade شود، یا راستی‌آزمایی اینکه UDP واقعاً کار می‌کند. |
+
+سه در، یک معنا:
+
+```csharp
+// (a) یک انتساب در config
+var config = new VoiceConfig { Server = "callem.cloudfort.ir", ApiKey = key, PeerId = peer,
+                               TransportMode = TransportMode.Udp };
+
+// (b) همان نمای مستندات: پارامتر سازنده، یا عوض‌کردن در زمان اجرا
+var client = new CallumClient("vc_live_…", transportMode: TransportMode.WebSocket);
+client.SetTransportMode(TransportMode.Udp, "194.62.43.188", 1111);   // join بعدی، بدون قطع تماس
+```
+
+```csharp
+// (c) Inspector یونیتی → Callem Client → گروه "Protocol v2" → dropdown **Transport Mode**،
+//     با Udp Host Override و Udp Port Override کنارش؛ یا از کد بازی:
+callemBehaviour.SetTransportMode(TransportMode.Udp, "194.62.43.188", 1111);
+```
+
+`SetTransportMode` فقط config را می‌نویسد، پس تغییر از **join بعدی** (و از تازه‌سازی
+بعدی توکن توسط relay) اعمال می‌شود و به‌خودی‌خود یک session زنده را نمی‌شکند: همان
+plane که اکنون صدا را می‌برد تا بازسازی channel به کارش ادامه می‌دهد. اگر در سازنده
+`transportMode` صریح داده شود، بر انتخابِ `config` اولویت دارد؛ `Auto` یعنی «همانکه
+config گفته بود».
+
+**چرا override وجود دارد:** در deployment اندازه‌گیری‌شده، control plane پشت یک دامنه و
+reverse proxy سرو می‌شود، در حالی که UDP فقط روی IP خام پاسخ می‌دهد
+(`194.62.43.188:1111`). `UdpHostOverride` و `UdpPortOverride` همان endpoint را پین
+می‌کنند، صرف‌نظر از آنچه relay اعلام می‌کند — خالی/0 یعنی «مقدار اعلامی را معتبر بدان».
+پین وقتی اعمال می‌شود که bind مجاز باشد (`Auto` و `Udp`)؛ در حالت `WebSocket` اصلاً
+سوکتی باز نمی‌شود.
+
+**خواندن یک session با UDP اجباری:** تا وقتی plane بالا نیاید `Transport` همان
+`"websocket"` را می‌گوید، چون تنها سوکت موجود همان است؛ پس `Transport` به‌تنهایی ثابت
+نمی‌کند صدا در حال رفتن است. `FramesRefused` را ببینید (غیرصفر یعنی مشکل از transport
+است، نه از میکروفون) و دلیلِ `TransportDegraded` را، که حالت و endpoint را نام می‌برد.
 
 ## سطح پروتکل v2
 
@@ -165,7 +223,9 @@ Android/iOS به build واقعی روی دستگاه نیاز دارد.
 | `SetLocalPositionAsync(x, y, z, gain)` | موقعیت شنونده را منتشر می‌کند؛ peerهای راه‌دور مقابل آن میکس می‌شوند |
 | `MeasureLatencyAsync()` | `Latency` را تازه می‌کند (keepalive UDP هم آن را تغذیه می‌کند) |
 | `SetNoiseGateEnabled(bool)` | معادل mute برای انکودر، بدون دست‌زدن به دستگاه |
-| `TransportDegraded` | relay نسخه 2 را رد کرده یا UDP bound نشده — صدا روی WebSocket ادامه می‌یابد |
+| `TransportDegraded` | relay نسخه 2 را رد کرده یا UDP bound نشده — صدا روی WebSocket ادامه می‌یابد، مگر حالت `TransportMode.Udp` که هیچ چیزی نمی‌فرستد |
+| `FramesRefused` | فریم‌های صوتی که روی connection کنترل گذاشته نشدند، چون حالت `TransportMode.Udp` سوکت UDP آماده‌ای نداشت |
+| `SetTransportMode(mode, host, port)` (روی `CallumClient`) | عوض‌کردن UDP ⇄ WebSocket برای join بعدی؛ بدون شکستن session زنده |
 | `PeerMoved` | یک peer راه‌دور موقعیت جدید گزارش کرده |
 
 `UnityAudioEngine` اینترنس `IPeerSpatialAudio` را پیاده می‌کند: استریم mono هر
@@ -173,17 +233,21 @@ peer را با gainهایی که میدان spatial حساب کرده در تص�
 session صوتی native موبایل engine جواب `false` می‌دهد و کلاینت همان gainها را
 نرم‌افزاری اعمال می‌کند، چون خروجی را پلتفرم میکس می‌کند.
 
-`CallemBehaviour` همین گزینه‌ها را در Inspector دارد (پروتکل v2، اندازه/بیت‌ریت/
-پیچیدگی فریم Opus، FEC با packet loss مورد انتظار، DTX، noise gate، میدان
+`CallemBehaviour` همین گزینه‌ها را در Inspector دارد (پروتکل v2، dropdown
+**Transport Mode** با مقدارهای `Auto` / `WebSocket` / `Udp` و کنارش **Udp Host
+Override** و **Udp Port Override** — همه در گروه «Protocol v2»، درست بعد از
+`useProtocolV2`؛ اندازه/بیت‌ریت/پیچیدگی فریم Opus، FEC با packet loss مورد انتظار،
+DTX، noise gate، میدان
 spatial و فاصله‌هایش، timeout دست‌دهی UDP و `receiveBufferMilliseconds`) بعلاوه
 `peerTimeoutSeconds` (پیش‌فرض ۵ — peerهای بی‌اثر حذف می‌شوند)، بازیابی
 credential از طریق هوکِ استاتیک `CallemBehaviour.CredentialSource` تا کلید dev
 hard-code نشود، و
 **Room Id** که موقع connect و بعد از reconnect واقعاً join می‌شود.
 readoutهای همان جدول بالا (`Transport`, `AudioCodec`, `LatencyMilliseconds`,
-`MicrophoneLevel`, `IsUsingUdp`) و eventها (`OnTransportDegraded`,
-`OnPeerMoved`) هم اینجا هستند، بعلاوه `SetLocalPosition`, `MeasureLatency`,
-`SetNoiseGateEnabled` که در کد بازی async نمی‌خواهند.
+`MicrophoneLevel`, `IsUsingUdp`, `FramesRefused`, `ActiveTransportMode`) و eventها
+(`OnTransportDegraded`, `OnPeerMoved`) هم اینجا هستند، بعلاوه `SetLocalPosition`,
+`MeasureLatency`, `SetNoiseGateEnabled`, `SetTransportMode` که در کد بازی async
+نمی‌خواهند.
 
 ## مسیر جریان صدا
 
@@ -213,7 +277,13 @@ peer ring buffer (jitter) ◄── decode ◄───────────�
   `udp_token` تازه push می‌کند، پس تماس طولانی نمی‌میرد و کلاینت لازم نیست
   `udp_token_refresh` بفرستد. `VoiceChannelV2` فقط وقتی UDP را bind می‌کند که سوکت باز
   نباشد، بنابراین پیام تمدید صدای زنده را قطع نمی‌کند؛ endpoint هم تنها در صورتی عوض
-  می‌شود که relay هاست تازه‌ای advertise کند.
+  می‌شود که relay هاست تازه‌ای advertise کند — یا `UdpHostOverride` و `UdpPortOverride`
+  آن را پین کرده باشند (بخش [انتخاب UDP یا WebSocket](#انتخاب-udp-یا-websocket)).
+- **انتخاب حامل:** `TransportMode` تعیین می‌کند اصلاً شاخهٔ WebSocket این نمودار وجود
+  داشته باشد یا نه. در `WebSocket` هرگز سوکتی bound نمی‌شود؛ در `Udp` هیچ فریم صوتی روی
+  connection کنترل نمی‌رود (همان فریم‌ها در `FramesRefused` شمرده می‌شوند و یک رویداد
+  degrade نام حالت را می‌گوید)؛ و `Auto` — پیش‌فرض — مثل همیشه از هر دو مسیر استفاده
+  می‌کند.
 - **تغییر اتاق:** `JoinRoom` پیام `{"type":"join","room":…,"codec":…}` را می‌فرستد و
   relay با `join_ack` جواب می‌دهد — همان فیلدهای `hello_ack` (`proto`، `room`، codec
   **pin‌شدهٔ** اتاق، `spatial`، `peers`، `server_ts_ns` و `client_ts_ns` اکو‌شده) — و بعد
@@ -307,11 +377,25 @@ stack ارتباطی پلتفرم حرف می‌زند تا AEC سخت‌افز�
 | بعد از بک‌گراند شدن، میکروفون کار نمی‌کند | لاگ watchdog گیرکردن جاوا (`AudioTrack stalled…`) را چک و reconnect کنید |
 | اکو روی بلندگو | AEC فقط روی `VOICE_COMMUNICATION`/`USAGE_VOICE_COMMUNICATION` کار می‌کند؛ از صحت `SetSpeakerphoneOn(true)` مطمئن شوید |
 | بی‌صدایی کامل / بدون peer | کلید API باید به همان بازی/اتاق قید باشد؛ مسیر دست‌دهی lobby: `/ws?room=__lobby__…` |
+| میکروفون سالم است ولی کسی شما را نمی‌شنود | اگر `FramesRefused` زیاد می‌شود و `Transport` روی `"websocket"` مانده، یعنی **Transport Mode = Udp** بوده و plane صوتی بالا نیامده؛ دلیلش را `OnTransportDegraded` با نام endpoint می‌گوید. `Udp Host Override`/`Udp Port Override` را روی آدرس خام UDP پین کنید یا حالت را به `Auto` برگردانید — بخش [انتخاب UDP یا WebSocket](#انتخاب-udp-یا-websocket) |
 
 تگ لاگ: `[VoiceChat]` (لایه بازی) و `Debug` یونیتی از engine.
 
 ## تغییرات اخیر
 
+- **۲۰۲۶-۱۲-۰۴ — سوئیچ UDP/TCP.** فایل `Callum.Voice/TransportMode.cs` یک enum اضافه
+  می‌کند (`Auto` / `WebSocket` / `Udp`) که تنها کلید تعیین‌کننده سوکت صداست، با سه در
+  برای setting آن: `VoiceConfig.TransportMode` (به‌همراه `UdpHostOverride` و
+  `UdpPortOverride` برای deployment‌ای که control plane آن proxy است و UDP فقط روی IP
+  خام جواب می‌دهد)، پارامتر سازنده `new CallumClient(…, transportMode: …)` و
+  `client.SetTransportMode(mode, host, port)` که از join بعدی اعمال می‌شود و تماس زنده
+  را نمی‌شکند، و dropdown **Transport Mode** در Inspector `CallemBehaviour` به‌همراه
+  `SetTransportMode` از کد بازی. در حالت `WebSocket` توکن نگه داشته می‌شود و هیچ سوکتی
+  باز نمی‌شود؛ در حالت `Udp` صدا روی connection کنترل حمل نمی‌شود، پس `FramesRefused`
+  فریم‌های نگه‌داشته را می‌شمارد و `TransportDegraded` با نام حالت و endpoint بالا
+  می‌آید — یک transport اجباری که بالا نیامده، بی‌صدا نیست. framing نسخه 2 در هر سه
+  حالت بایت‌به‌بایت یکسان مانده، و harness یونیتی هم سوئیچ و هم همان framing را pin
+  می‌کند (۵۴ case اجرا‌شده).
 - **۲۰۲۶-۱۲-۰۴ — پکیج حالا مستقل نصب می‌شود.** دو وابستگی پنهان به همین بازی
   حذف شد: `CallemBehaviour` مستقیم `Cloudfort.Platform.SecureStore` (نوعی در
   `Assets/Top`، نه داخل پکیج) را برای credential صدا می‌زد — که به هوک

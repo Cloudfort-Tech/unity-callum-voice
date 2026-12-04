@@ -101,6 +101,14 @@ namespace Callum.Voice
         /// <summary>True while voice datagrams flow over the authenticated UDP channel.</summary>
         public bool IsUsingUdp => _v2 != null && _v2.HasUdp;
 
+        /// <summary>
+        /// Audio frames the client refused to put on the WebSocket control connection because
+        /// <see cref="VoiceConfig.TransportMode"/> required UDP and none was up. Non-zero on a
+        /// UDP-only session means "the transport, not the microphone" — see
+        /// <see cref="TransportDegraded"/> for the reason.
+        /// </summary>
+        public long FramesRefused => _v2 != null ? _v2.FramesRefused : 0;
+
         /// <summary>Last captured microphone level (0–1) as seen by the noise gate.</summary>
         public double MicrophoneLevel => _v2 != null ? _v2.Gate.LastLevel : 0;
 

@@ -4,6 +4,32 @@ All notable changes to this package will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [0.1.0]
+
+### Transport mode: one switch between UDP and WebSocket
+
+- `Callum.Voice.TransportMode` (`Auto`, `WebSocket`, `Udp`) decides the audio
+  carrier, set three ways so no calling style is forced to change:
+  `VoiceConfig.TransportMode`, a `transportMode` constructor argument, and
+  `CallumClient.SetTransportMode(mode)` for a change made from an Inspector, a
+  settings menu or a runtime toggle. A runtime change applies on the next join
+  and never tears down a live session.
+- `WebSocket` never opens a UDP socket even when the relay issues a token;
+  `Udp` refuses to carry audio over the WebSocket and reports the failure
+  instead of going quiet, counted in `VoiceClient.FramesRefused`. `Auto` keeps
+  the previous behaviour: bind UDP on a token, fall back silently.
+- `UdpHostOverride` / `UdpPortOverride` point the data plane at an address the
+  relay cannot advertise itself, which is the case behind a reverse proxy or a
+  NAT (an HTTP proxy carries TCP only, so the advertised endpoint can be the
+  wrong one). The two overrides are inert unless UDP is used, and say so.
+- Readouts: `VoiceClient.Transport` (`"udp"` / `"websocket"`), `FramesRefused`,
+  `BindAttempts`, `LastBindHost` and `LastBindPort`, so a client can show which
+  plane is actually carrying audio rather than which one was asked for.
+
+### Version
+
+- Unified release number across the eight Callum SDKs.
+
 ## [0.0.1]
 
 ### Protocol v2

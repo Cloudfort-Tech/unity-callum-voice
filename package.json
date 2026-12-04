@@ -1,6 +1,6 @@
 {
   "name": "ir.cloudfort.callum-voice",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "unity": "2021.3",
   "displayName": "Callum Voice",
   "description": "CloudFort voice chat SDK for Unity. Protocol v2: Opus frames (Concentus) with in-band FEC and DTX, a token-authenticated UDP data plane with WebSocket fallback, per-peer spatial audio, an adaptive noise gate ahead of the encoder, and a measured round-trip time. Room and peer ids are UTF-8 bytes, so non-ASCII (Persian) names match across every Callum SDK. Drive it from the inspector with CallemBehaviour, or from code with Cloudfort.Callum.CallumClient.",
