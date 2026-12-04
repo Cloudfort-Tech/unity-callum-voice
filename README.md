@@ -230,6 +230,14 @@ peer ring buffer (jitter) ◄── decode ◄───────────�
   send `udp_token_refresh`. `VoiceChannelV2` binds UDP only while no socket is open, so a
   renewal push cannot interrupt live audio; the endpoint only changes if the relay advertises
   a different host.
+- **Room switch:** `JoinRoom` sends `{"type":"join","room":…,"codec":…}` and the relay
+  answers `join_ack` — same fields as `hello_ack` (`proto`, `room`, the **pinned** room
+  codec, `spatial`, `peers`, `server_ts_ns`, echoed `client_ts_ns`) — then re-pins the
+  UDP session on the new room and confirms it with a UDP `ack`. The room's existing
+  pin wins over what the newcomer asked for, so treat the ack's codec as the answer
+  rather than your request. Without that reply a switch is silent: the codec-pinning
+  await burns its whole timeout and every UDP frame is dropped until the idle janitor
+  closes the stale session 30 s later.
 - **Capture:** 20 ms worth of PCM per send tick on desktop; on mobile the
   native capture queue is polled once per render frame (up to a 100 ms drain
   budget).

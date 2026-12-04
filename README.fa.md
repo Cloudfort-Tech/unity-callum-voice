@@ -214,6 +214,13 @@ peer ring buffer (jitter) ◄── decode ◄───────────�
   `udp_token_refresh` بفرستد. `VoiceChannelV2` فقط وقتی UDP را bind می‌کند که سوکت باز
   نباشد، بنابراین پیام تمدید صدای زنده را قطع نمی‌کند؛ endpoint هم تنها در صورتی عوض
   می‌شود که relay هاست تازه‌ای advertise کند.
+- **تغییر اتاق:** `JoinRoom` پیام `{"type":"join","room":…,"codec":…}` را می‌فرستد و
+  relay با `join_ack` جواب می‌دهد — همان فیلدهای `hello_ack` (`proto`، `room`، codec
+  **pin‌شدهٔ** اتاق، `spatial`، `peers`، `server_ts_ns` و `client_ts_ns` اکو‌شده) — و بعد
+  session UDP را روی اتاق تازه pin می‌کند و با یک `ack` روی UDP تأییدش می‌کند. pinِ خودِ
+  اتاق بر درخواست تازه‌وارد می‌چربد، پس codec را از ack بخوانید نه از چیزی که خواسته‌اید.
+  بدون این جواب، تعویض اتاق بی‌صداست: انتظارِ pin شدن codec تمامِ timeout را می‌سوزاند و
+  هر فریم UDP تا ۳۰ ثانیه دور ریخته می‌شود، تا وقتی janitor session کهنه را ببندد.
 - **Capture:** روی دسکتاپ هر tick 20ms PCM؛ روی موبایل صف capture native یک‌بار
   در هر فریم رندر تخلیه می‌شود (سقف drain 100ms).
 - **مسیر ارسال:** فریم‌های gate‌شده و انکودشده وارد یک صف FIFO کران‌دار
