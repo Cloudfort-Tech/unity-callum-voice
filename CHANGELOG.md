@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   refused, never truncated.
 - `Cloudfort.Callum.CallumClient` matches the documented entry point
   (`new CallumClient(apiKey)` + `await JoinRoomAsync(room)`).
+- Switching rooms is acknowledged: the relay answers `join` with `join_ack` (the
+  `hello_ack` fields, carrying the codec the room is pinned to) and re-pins the
+  UDP session on the new room, so a switch lands in one round trip instead of
+  waiting out the codec-pin timeout while UDP audio is dropped.
 - The package no longer depends on anything outside itself: game-side
   credentials reach it through `CallemBehaviour.CredentialSource`, and the
   TextMeshPro sample scripts live in `Examples~/` (not compiled).
