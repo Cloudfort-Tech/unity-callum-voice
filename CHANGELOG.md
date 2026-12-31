@@ -4,6 +4,35 @@ All notable changes to this package will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The microphone comes back with the room after a reconnect.
+- A reconnect returns to the room the player was in, not to the Inspector room.
+- A relay that answers 401 or 403 raises `AuthFailed` and is not retried.
+- `CallumClient.JoinRoomAsync` threw when it had to connect first, because it
+  went on from another thread.
+- The token passed to `ConnectAsync` limits the attempt, not the connection.
+- UDP starts on join with the token received in the lobby, resends its
+  handshake, and is rebuilt when a working path goes silent.
+- The join message asks for Opus; it used to pin new rooms to `pcm16`.
+- A join the relay refuses is undone and reported through `Error`.
+
+### Changed
+
+- `LeaveRoomAsync` tells the relay with a `leave` message.
+- `UseTls = null` means WSS, except for localhost, `*.local` and bare IP
+  addresses.
+- The package has assembly definitions, which Unity needs to compile it when it
+  is installed from a git URL. If your own code has an asmdef, reference
+  `Callum.Voice`.
+
+### Removed
+
+- Empty leftovers of the old Callem layer (`WsTransport.cs`, `CallemTypes.cs` and
+  the like). They held no code.
+
 ## [0.1.0]
 
 ### Transport mode: one switch between UDP and WebSocket

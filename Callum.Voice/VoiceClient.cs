@@ -39,6 +39,8 @@ namespace Callum.Voice
         private int _generation;
         private volatile bool _disposed;
         private volatile bool _micEnabled;
+        // The mic was live when the connection dropped, so it comes back with the room.
+        private bool _restoreMic;
         private bool _speakerEnabled;
         private string _lastDisconnectReason;
         private int _speakingCheckPending;
@@ -82,6 +84,8 @@ namespace Callum.Voice
         // ── Properties ──────────────────────────────────────────────
         public VoiceClientState State => _state;
         public bool IsConnected => _state == VoiceClientState.Connected || _state == VoiceClientState.InRoom;
+        /// <summary>A room is joined, being joined, or will be rejoined after a reconnect.</summary>
+        internal bool HasRoom => _desiredRoom != null;
         public bool IsInRoom => _state == VoiceClientState.InRoom;
         public bool IsMicEnabled => _micEnabled;
         public bool IsSpeakerEnabled => _speakerEnabled;
@@ -157,18 +161,21 @@ namespace Callum.Voice
             ct.ThrowIfCancellationRequested();
 
             ++_generation;
-            var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _restoreMic = false;
+            var lifetime = new CancellationTokenSource();
             var connected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _lifetime = lifetime;
             _connectTask = connected.Task;
             SetState(VoiceClientState.Connecting);
-            _ = RunConnectionAsync(lifetime, connected);
+            _ = RunConnectionAsync(lifetime, connected, ct);
             return _connectTask;
         }
 
-        private async Task RunConnectionAsync(CancellationTokenSource lifetime, TaskCompletionSource<bool> connected)
+        private async Task RunConnectionAsync(CancellationTokenSource lifetime, TaskCompletionSource<bool> connected, CancellationToken connectToken)
         {
             var ct = lifetime.Token;
+            // The caller's token limits this connect, not the life of the connection it opens.
+            var connectLimit = connectToken.Register(lifetime.Cancel);
             bool everConnected = false;
             int attempt = 0;
             int maxAttempts = Math.Max(0, _config.MaxReconnectAttempts);
@@ -204,6 +211,7 @@ namespace Callum.Voice
                         }
                         if (!IsCurrent(session)) break;
                         everConnected = true;
+                        connectLimit.Dispose();
                         SetState(VoiceClientState.Connected);
                         Post(() => { if (IsCurrent(session)) Connected?.Invoke(); });
                         connected.TrySetResult(true);
@@ -223,13 +231,17 @@ namespace Callum.Voice
                     finally
                     {
                         // Only the owning lifecycle may detach playback or the active session.
-                        if (ReferenceEquals(_session, session)) Cleanup(session);
+                        if (ReferenceEquals(_session, session))
+                        {
+                            if (_micEnabled) _restoreMic = true;
+                            Cleanup(session);
+                        }
                         else session.Stop();
                     }
 
                     // Teardown may still be draining receive; room choices must remain deferred, not target a null socket.
                     if (ReferenceEquals(_lifetime, lifetime) && everConnected && !ct.IsCancellationRequested
-                        && _config.AutoReconnect && attempt < maxAttempts && exit?.Status != WebSocketCloseStatus.PolicyViolation)
+                        && _config.AutoReconnect && attempt < maxAttempts && !IsRefusedKey(exit))
                         SetState(VoiceClientState.Reconnecting);
                     if (session.ReceiveTask != null)
                     {
@@ -237,12 +249,12 @@ namespace Callum.Voice
                         if (received.Status.HasValue || exit == null) exit = received;
                     }
                     if (!ReferenceEquals(_lifetime, lifetime)) return;
-                    if (session.SendFailure != null && exit?.Status != WebSocketCloseStatus.PolicyViolation)
+                    if (session.SendFailure != null && !IsRefusedKey(exit))
                         exit = new ReceiveExit { Reason = "Send failed: " + session.SendFailure.GetType().Name, Error = session.SendFailure };
                     _lastDisconnectReason = ct.IsCancellationRequested ? "cancelled" : exit?.Reason ?? "connection ended";
                     if (everConnected) Post(() => Disconnected?.Invoke());
                     if (exit?.Error != null) RaiseError(exit.Error);
-                    if (exit?.Status == WebSocketCloseStatus.PolicyViolation)
+                    if (IsRefusedKey(exit))
                     {
                         string reason = exit.Reason;
                         Post(() => AuthFailed?.Invoke(reason));
@@ -261,6 +273,7 @@ namespace Callum.Voice
             }
             finally
             {
+                connectLimit.Dispose();
                 connected.TrySetCanceled();
                 if (ReferenceEquals(_lifetime, lifetime))
                 {
@@ -271,10 +284,21 @@ namespace Callum.Voice
             }
         }
 
+        // The relay refuses a key either in the upgrade (401 or 403, which ClientWebSocket
+        // reports only in words) or by closing with a policy violation. Retrying cannot help.
+        private static bool IsRefusedKey(ReceiveExit exit)
+        {
+            if (exit == null) return false;
+            if (exit.Status == WebSocketCloseStatus.PolicyViolation) return true;
+            return exit.Error is WebSocketException
+                && (exit.Error.Message.Contains("'401'") || exit.Error.Message.Contains("'403'"));
+        }
+
         public void Disconnect()
         {
             EnsureOwnerThread();
             ++_generation;
+            _restoreMic = false;
             _desiredRoom = null;
             ++_roomVersion;
             var lifetime = _lifetime;
@@ -297,6 +321,7 @@ namespace Callum.Voice
                 throw new ArgumentException("Room ID must contain 1 to 255 UTF-8 bytes.", nameof(roomId));
             if (!IsConnected && _state != VoiceClientState.Reconnecting)
                 throw new InvalidOperationException("Not connected");
+            if (roomId != _desiredRoom) _restoreMic = false;
             _desiredRoom = roomId;
             int version = ++_roomVersion;
             ClearRoom();
@@ -320,9 +345,9 @@ namespace Callum.Voice
                             + "\",\"sampleRate\":" + _audio.SampleRate
                             + (channel == null ? string.Empty
                                 : ",\"proto\":2"
-                                + ",\"codec\":\"" + channel.CodecName + "\""
+                                + ",\"codec\":\"" + channel.WantedCodecName + "\""
                                 + ",\"frame_ms\":" + _config.OpusFrameMilliseconds
-                                + ",\"spatial\":" + (_config.EnableSpatialAudio ? 1 : 0))
+                                + ",\"spatial\":" + (_config.EnableSpatialAudio ? "true" : "false"))
                             + "}";
                 await SendTextAsync(session, json);
                 if (channel != null)
@@ -339,6 +364,7 @@ namespace Callum.Voice
                 _speakingTimer?.Dispose();
                 _speakingTimer = new Timer(CheckSpeaking, session, SpeakingThresholdCheckMs, SpeakingThresholdCheckMs);
                 Post(() => { if (IsCurrent(session) && version == _roomVersion) RoomJoined?.Invoke(roomId); });
+                if (_restoreMic) _ = RestoreMicAsync();
             }
             catch
             {
@@ -348,14 +374,61 @@ namespace Callum.Voice
             finally { session.RoomGate.Release(); }
         }
 
+        private async Task RestoreMicAsync()
+        {
+            _restoreMic = false;
+            try { await EnableMicAsync(); }
+            catch (Exception ex) { RaiseError(ex); }
+        }
+
         public Task LeaveRoomAsync()
         {
             EnsureOwnerThread();
+            _restoreMic = false;
             _desiredRoom = null;
-            ++_roomVersion;
+            int version = ++_roomVersion;
+            bool wasInRoom = IsInRoom;
             ClearRoom();
-            // The existing server protocol has no leave command; reject its old-room audio locally.
-            return Task.CompletedTask;
+            return wasInRoom && IsConnected ? SendLeaveAsync(_session, version) : Task.CompletedTask;
+        }
+
+        // Without this the relay keeps the seat and goes on sending the room's audio.
+        private async Task SendLeaveAsync(Session session, int version)
+        {
+            try
+            {
+                await session.RoomGate.WaitAsync(session.Token);
+                try
+                {
+                    // A newer join already moved this peer on the relay.
+                    if (IsCurrent(session) && version == _roomVersion)
+                        await SendTextAsync(session, "{\"type\":\"leave\"}");
+                }
+                finally { session.RoomGate.Release(); }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { ReportSendFailure(session, ex); }
+        }
+
+        /// <summary>
+        /// The relay refused a join (room full, room limit of the plan). The client is already
+        /// "in" that room locally, so undo it instead of leaving the game in a silent room.
+        /// </summary>
+        private bool HandleJoinRefused(Session session, string json)
+        {
+            if (json.IndexOf("\"error\"", StringComparison.Ordinal) < 0) return false;
+            var msg = JsonFlat.Parse(json);
+            if (!msg.IsValid || msg.GetString("type") != "error" || msg.GetString("request") != "join") return false;
+
+            string room = msg.GetString("room");
+            string reason = msg.GetString("error") ?? "refused";
+            Post(() =>
+            {
+                if (!IsCurrent(session)) return;
+                if (room == _desiredRoom) _ = LeaveRoomAsync();
+                RaiseError(new InvalidOperationException("Could not join room '" + room + "': " + reason));
+            });
+            return true;
         }
 
         // ────────────────────────────────────────────────────────────
@@ -381,6 +454,7 @@ namespace Callum.Voice
         public void DisableMic()
         {
             EnsureOwnerThread();
+            _restoreMic = false;
             StopMic();
         }
 
@@ -476,6 +550,7 @@ namespace Callum.Voice
             catch (DecoderFallbackException) { return; }
 
             // The v2 channel owns udp_token / hello_ack / pong / error frames.
+            if (HandleJoinRefused(session, json)) return;
             var channel = session.Channel;
             if (channel != null && channel.OnControlText(json)) return;
 
@@ -1017,7 +1092,24 @@ namespace Callum.Voice
         {
             if (_config.UseTls == true) return "wss";
             if (_config.UseTls == false) return "ws";
-            return "ws";
+            return DefaultsToTls(_config.Server) ? "wss" : "ws";
+        }
+
+        /// <summary>
+        /// TLS unless the relay is local or a bare IP address, which cannot have a public
+        /// certificate. The API key travels in the URL, so a named host must not default
+        /// to plain text.
+        /// </summary>
+        internal static bool DefaultsToTls(string server)
+        {
+            string host = (server ?? string.Empty).Trim().ToLowerInvariant();
+            int slash = host.IndexOf('/');
+            if (slash >= 0) host = host.Substring(0, slash);
+            if (host.StartsWith("[", StringComparison.Ordinal)) return false; // IPv6 literal
+            int colon = host.IndexOf(':');
+            if (colon >= 0) host = host.Substring(0, colon);
+            return !(host.Length == 0 || host == "localhost" || host.EndsWith(".local", StringComparison.Ordinal)
+                || System.Net.IPAddress.TryParse(host, out _));
         }
 
         private void SetState(VoiceClientState newState)
@@ -1051,7 +1143,7 @@ namespace Callum.Voice
             {
                 // Native AEC/device failure stops capture. Keep the UI and retry state
                 // consistent, without allowing an old callback to mute a new session.
-                if (ReferenceEquals(_session, session) && micVersion == _micVersion) StopMic();
+                if (ReferenceEquals(_session, session) && micVersion == _micVersion) { _restoreMic = false; StopMic(); }
                 Error?.Invoke(new Exception(message));
             });
         }

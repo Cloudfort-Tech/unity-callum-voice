@@ -51,9 +51,7 @@ Assets/Callum/
 │   ├── Audio/NoiseGate.cs        # adaptive gate + the spatial field (falloff, equal-power pan)
 │   └── Transport/UdpDataChannel.cs # token-authenticated UDP plane with keepalive and RTT
 ├── CallemBehaviour.cs            # MonoBehaviour wrapper with UnityEvents (the easy door)
-├── Callem*.cs, WsTransport.cs, UdpTransport.cs, CallemAudioHelper.cs
-│                                 # legacy Callem realtime layer (older netcode, kept
-│                                 # for reference; new work goes through Callum.Voice)
+├── CallemAudioHelper.cs          # PCM helpers
 ├── Plugins/
 │   ├── Concentus/Concentus.dll   # pure-managed Opus (see its README for version/source)
 │   ├── Android/CallumVoice.androidlib/   # MobileVoiceAudio.java (compiled by Unity Gradle)
@@ -65,10 +63,12 @@ Assets/Callum/
 ├── Examples~/GameController.cs, VoiceChatUI.cs
 │                                 # TextMeshPro demo UI; the `~` keeps it out of
 │                                 # the compiled assembly so TMP stays optional
-└── TestMinimal*.cs, TestRef.cs   # dev scratch files (empty stubs)
+└── Tests~/                       # connection tests, run with `dotnet test Tests~/Callum.Voice.Tests`
 ```
 
-No asmdefs — everything compiles into `Assembly-CSharp`.
+`Callum.Voice.asmdef` is auto-referenced, so game code in `Assembly-CSharp` sees the
+types without setup. Unity ignores scripts of a UPM package that has no asmdef. If your
+own code has an asmdef, add `Callum.Voice` to its references.
 
 ## Installation
 
@@ -157,7 +157,7 @@ All lifecycle calls must run on the Unity main thread (the client asserts it).
 | `Server` | — | host only; scheme resolved by `UseTls` |
 | `ApiKey` | — | Callum account key (`vc_live_…`); also sent on the lobby handshake URL |
 | `PeerId` | — | identity shown to the room |
-| `UseTls` | `null` | null = auto (`ws` unless secure is requested) |
+| `UseTls` | `null` | null = WSS, except for `localhost`, `*.local` and bare IP addresses; set `false` for a plain relay behind a domain name |
 | `SampleRate` | 48000 | capture, wire and playback rate |
 | `AutoReconnect` / `MaxReconnectAttempts` / `ReconnectDelay` | true / 5 / 2s | |
 | `EchoCancellation`, `NoiseSuppression`, `AutoGainControl` | true | AEC is mandatory on mobile; AGC is disabled natively |
