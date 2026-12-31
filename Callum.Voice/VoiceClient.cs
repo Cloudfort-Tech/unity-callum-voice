@@ -41,7 +41,11 @@ namespace Callum.Voice
         private volatile bool _micEnabled;
         // The mic was live when the connection dropped, so it comes back with the room.
         private bool _restoreMic;
-        private bool _speakerEnabled;
+        // UnityAudioEngine builds its mobile backend with the loudspeaker already chosen
+        // (_speakerphoneOn = true), so the client starts in that state: a false default made
+        // IsSpeakerEnabled() contradict what the user hears, and the first ToggleSpeaker() tap
+        // enabled a route the phone was already on — nothing changed audibly.
+        private bool _speakerEnabled = true;
         private string _lastDisconnectReason;
         private int _speakingCheckPending;
         private VoiceChannelV2 _v2;                                // v2 data plane of the current session (accessed via Volatile)
@@ -121,6 +125,33 @@ namespace Callum.Voice
 
         /// <summary>Gap frames the decoder filled, from in-band FEC where the sender carried it.</summary>
         public long FramesConcealed => _v2 != null ? _v2.FramesConcealed : 0;
+
+        /// <summary>Arriving packets the codec could not read at all — counted, never fatal to the stream.</summary>
+        public long CorruptFrames => _v2 != null ? _v2.CorruptFrames : 0;
+
+        private long _framesReceived;
+        private long _lastFrameTicks;
+
+        /// <summary>
+        /// Audio frames handed to playback since this client was created, on whichever
+        /// carrier is running. Counted at the one funnel every inbound path passes
+        /// through, so a frame that failed to decode is not silently included.
+        /// </summary>
+        public long FramesReceived { get { return Interlocked.Read(ref _framesReceived); } }
+
+        /// <summary>
+        /// When the last inbound audio frame arrived, or null if none ever did. Compared
+        /// against a timer this separates a dead receive path from an idle room — the two
+        /// are indistinguishable from the speaking events alone.
+        /// </summary>
+        public DateTime? LastFrameAt
+        {
+            get
+            {
+                long ticks = Interlocked.Read(ref _lastFrameTicks);
+                return ticks == 0 ? (DateTime?)null : new DateTime(ticks, DateTimeKind.Utc);
+            }
+        }
 
         /// <summary>Thread-safe snapshot of current peer IDs.</summary>
         public string[] Peers
@@ -625,6 +656,11 @@ namespace Callum.Voice
         private void HandlePeerAudio(Session session, string peerId, short[] samples)
         {
             // Caller holds _peerLock: playback removal and receive acceptance are atomic together.
+            // Stamped first: this is the one funnel both inbound paths pass through (v1 PCM
+            // and v2 Opus, over WebSocket or UDP), so a caller can tell "audio stopped
+            // arriving" apart from "nobody is talking".
+            Interlocked.Increment(ref _framesReceived);
+            Interlocked.Exchange(ref _lastFrameTicks, DateTime.UtcNow.Ticks);
             _audio.EnqueuePeerAudio(peerId, samples);
             PeerState peer;
             if (!_peers.TryGetValue(peerId, out peer))
@@ -650,6 +686,7 @@ namespace Callum.Voice
             {
                 if (IsCurrent(session)) TransportDegraded?.Invoke(reason);
             });
+            channel.PeersAnnounced += peers => AnnouncePeers(session, peers);
             session.Channel = channel;
             Volatile.Write(ref _v2, channel);
             _peerPositions.Clear();
@@ -762,6 +799,33 @@ namespace Callum.Voice
             public readonly float Y;
             public readonly float Z;
             public PeerPosition(float x, float y, float z) { X = x; Y = y; Z = z; }
+        }
+
+        /// <summary>
+        /// Register the room members the relay named in its handshake or room-switch answer.
+        /// A peer that has not spoken yet is still in the room, and a client that only lists
+        /// the streams it can hear tells the player the call never connected.
+        /// </summary>
+        private void AnnouncePeers(Session session, string[] peerIds)
+        {
+            if (peerIds == null || peerIds.Length == 0) return;
+            lock (_peerLock)
+            {
+                if (!IsCurrent(session)) return;
+                foreach (var peerId in peerIds)
+                {
+                    if (string.IsNullOrEmpty(peerId) || peerId == _config.PeerId) continue;
+                    PeerState known;
+                    if (_peers.TryGetValue(peerId, out known)) continue;
+                    var peer = new PeerState(peerId);
+                    // Stamped as heard now: the relay never announces a departure, so an
+                    // idle-peer timeout is the only eviction, and an announced peer that has
+                    // not spoken yet must not be pruned the instant the game checks.
+                    peer.LastHeardTicks = Stopwatch.GetTimestamp();
+                    _peers[peerId] = peer;
+                    QueuePeerJoined(session, peer);
+                }
+            }
         }
 
         private void QueuePeerJoined(Session session, PeerState peer)
@@ -1090,6 +1154,9 @@ namespace Callum.Voice
 
         private string ResolveScheme()
         {
+            // TLS is the default, not an afterthought: the advertised relay is served over
+            // wss, and a client that silently tried ws:// first loses the connection to a
+            // redirect or a handshake error that reads like a network outage.
             if (_config.UseTls == true) return "wss";
             if (_config.UseTls == false) return "ws";
             return DefaultsToTls(_config.Server) ? "wss" : "ws";
@@ -1198,6 +1265,9 @@ namespace Callum.Voice
 
             public Session(CancellationToken lifetime)
             {
+                Socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                // Bypass the system proxy: a VPN proxy can break the WebSocket upgrade.
+                Socket.Options.Proxy = null;
                 _cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
                 Token = _cancel.Token;
             }

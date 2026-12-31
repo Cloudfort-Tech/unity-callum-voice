@@ -18,10 +18,20 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   handshake, and is rebuilt when a working path goes silent.
 - The join message asks for Opus; it used to pin new rooms to `pcm16`.
 - A join the relay refuses is undone and reported through `Error`.
+- Peers already in the room are listed on join, before they speak.
+- A packet Opus cannot decode costs one frame, not the receive path. It is
+  counted in `CorruptFrames`.
+- `IsSpeakerEnabled()` starts as `true`, which matches the mobile audio route.
+
+### Added
+
+- `FramesReceived` and `LastFrameAt` tell a dead receive path from a quiet room.
 
 ### Changed
 
 - `LeaveRoomAsync` tells the relay with a `leave` message.
+- The WebSocket ignores the system proxy, and sends a keep-alive every 20
+  seconds.
 - `UseTls = null` means WSS, except for localhost, `*.local` and bare IP
   addresses.
 - The package has assembly definitions, which Unity needs to compile it when it
