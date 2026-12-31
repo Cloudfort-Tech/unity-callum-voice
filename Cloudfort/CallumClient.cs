@@ -104,8 +104,8 @@ namespace Cloudfort.Callum
             if (string.IsNullOrEmpty(roomId))
                 throw new ArgumentException("Room id is required.", "roomId");
 
-            if (!_client.IsConnected) await ConnectAsync(cancellationToken).ConfigureAwait(false);
-            await _client.JoinRoomAsync(roomId).ConfigureAwait(false);
+            if (!_client.IsConnected) await ConnectAsync(cancellationToken); // stay on the main thread: joining requires it
+            await _client.JoinRoomAsync(roomId);
         }
 
         public Task LeaveRoomAsync() => _client.LeaveRoomAsync();

@@ -52,9 +52,7 @@ Assets/Callum/
 │   ├── Audio/NoiseGate.cs        # gate تطبیقی + میدان spatial (falloff، pan برابر-توان)
 │   └── Transport/UdpDataChannel.cs # plane داده UDP با توکن، keepalive و RTT
 ├── CallemBehaviour.cs            # پاکت MonoBehaviour با UnityEvents (راه آسان)
-├── Callem*.cs, WsTransport.cs, UdpTransport.cs, CallemAudioHelper.cs
-│                                 # لایه realtime قدیمی Callem (نت‌کد قبلی؛ فقط برای
-│                                 # مرجع مانده — کار جدید از Callum.Voice است)
+├── CallemAudioHelper.cs          # توابع کمکی PCM
 ├── Plugins/
 │   ├── Concentus/Concentus.dll   # Opus کاملاً managed (نسخه/منبع در README خودش)
 │   ├── Android/CallumVoice.androidlib/   # MobileVoiceAudio.java (با Gradle یونیتی کامپایل می‌شود)
@@ -67,10 +65,12 @@ Assets/Callum/
 │                                 # دمو‌های TextMeshPro؛ `~` آن‌ها را از
 │                                 # اسمبلی کامپایل‌شده بیرون می‌گیرد تا TMP
 │                                 # اختیاری بماند
-└── TestMinimal*.cs، TestRef.cs   # فایل‌های دست‌یک توسعه (stub خالی)
+└── Tests~/                       # تست‌های اتصال: `dotnet test Tests~/Callum.Voice.Tests`
 ```
 
-asmdef ندارد؛ همه‌چیز در `Assembly-CSharp` کامپایل می‌شود.
+`Callum.Voice.asmdef` خودکار ارجاع می‌شود، پس کد بازی در `Assembly-CSharp` بدون تنظیم به
+کلاس‌ها دسترسی دارد. Unity اسکریپت‌های پکیج UPM بدون asmdef را نادیده می‌گیرد. اگر کد خودتان
+asmdef دارد، `Callum.Voice` را به ارجاع‌های آن اضافه کنید.
 
 ## نصب
 
@@ -142,7 +142,7 @@ Android/iOS به build واقعی روی دستگاه نیاز دارد.
 | `Server` | — | فقط host؛ طرح‌وار با `UseTls` تعیین می‌شود |
 | `ApiKey` | — | کلید اکانت Callum؛ در URL دست‌دهی lobby هم فرستاده می‌شود |
 | `PeerId` | — | هویتی که به اتاق نشان داده می‌شود |
-| `UseTls` | `null` | null = خودکار (`ws` مگر secure درخواست شود) |
+| `UseTls` | `null` | null یعنی WSS، مگر برای `localhost`، `*.local` و IP خالی؛ برای relay بدون TLS پشت دامنه `false` بگذارید |
 | `SampleRate` | 48000 | نرخ capture، wire و playback |
 | `AutoReconnect` / `MaxReconnectAttempts` / `ReconnectDelay` | true / 5 / 2s | |
 | `EchoCancellation`, `NoiseSuppression`, `AutoGainControl` | true | روی موبایل AEC اجباری است؛ AGC native غیرفعال است |

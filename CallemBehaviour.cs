@@ -330,8 +330,9 @@ namespace Callum
                 Debug.Log("[Callem] Connected to server");
                 if (OnConnected != null) OnConnected.Invoke();
                 // The Inspector room is a promise, not a hint: joining it is what
-                // "Room Id" has to mean, on first connect and after a reconnect.
-                if (!string.IsNullOrEmpty(roomId) && _client != null && !_client.IsInRoom)
+                // "Room Id" has to mean. After a reconnect the client itself goes back to
+                // the room the player was in, which may be another one.
+                if (!string.IsNullOrEmpty(roomId) && _client != null && !_client.HasRoom)
                     JoinRoom(roomId);
             });
 
